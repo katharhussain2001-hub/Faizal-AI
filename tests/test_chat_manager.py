@@ -20,13 +20,14 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from chat_manager import ChatManager
-from config import SecretRedactingFilter, Settings, is_valid_api_key_format
+from config import DEFAULT_MODEL, SecretRedactingFilter, Settings, is_valid_api_key_format
 from gemini_service import (
     GeminiService,
     GeminiServiceError,
     build_gemini_contents,
     classify_gemini_error,
 )
+from navigation import DEFAULT_PAGE, NAV_ITEMS, normalize_page
 from utils import (
     escape_html,
     format_timestamp,
@@ -139,6 +140,22 @@ class TestChatManager:
         assert not manager.is_duplicate_submission("track my order", window_seconds=2.0, now=103.0)
         assert not manager.is_duplicate_submission("Different question", window_seconds=2.0, now=100.5)
 
+    def test_sidebar_conversations_lists_active_and_archived(self) -> None:
+        manager = ChatManager()
+        assert manager.get_sidebar_conversations() == []
+
+        first_id = manager.conversation_id
+        manager.add_message("user", "First thread")
+        second_id = manager.new_conversation()
+        manager.add_message("user", "Second thread")
+
+        sidebar_items = manager.get_sidebar_conversations()
+        assert len(sidebar_items) == 2
+        assert sidebar_items[0]["conversation_id"] == second_id
+        assert sidebar_items[0]["is_active"] is True
+        assert sidebar_items[1]["conversation_id"] == first_id
+        assert sidebar_items[1]["is_active"] is False
+
 
 class TestUtilsAndConfig:
     """Tests for validation, formatting, and secret protection."""
@@ -179,6 +196,8 @@ class TestUtilsAndConfig:
         fake_key = "AIzaSySuperSecretKeyValue987654321"
         settings = Settings(api_key=fake_key)
         assert fake_key not in repr(settings)
+        assert settings.request_timeout_ms == 30000
+        assert DEFAULT_MODEL == "gemini-3.5-flash-lite"
 
     def test_html_escape_and_helpers(self) -> None:
         assert escape_html("<script>alert(1)</script>") == "&lt;script&gt;alert(1)&lt;/script&gt;"
@@ -223,6 +242,7 @@ class TestGeminiServiceMocked:
             ).error_type
             == "service_unavailable"
         )
+        assert classify_gemini_error(TimeoutError("The read operation timed out")).error_type == "timeout_error"
         assert classify_gemini_error(ConnectionError("network unreachable")).error_type == "network_error"
 
     def test_stream_response_yields_chunks(self) -> None:
@@ -253,13 +273,44 @@ class TestGeminiServiceMocked:
     def test_check_connectivity_lists_models_mocked(self) -> None:
         mock_client = MagicMock()
         mock_client.models.list.return_value = [
-            SimpleNamespace(name="models/gemini-3.8-flash"),
-            SimpleNamespace(name="models/gemini-flash-latest"),
+            SimpleNamespace(name="models/gemini-3.5-flash-lite"),
+            SimpleNamespace(name="models/gemini-3.1-flash-lite"),
         ]
         service = GeminiService(
-            settings=Settings(api_key="AIzaSyTestKey1234567890", model_name="gemini-3.8-flash"),
+            settings=Settings(api_key="AIzaSyTestKey1234567890", model_name="gemini-3.5-flash-lite"),
             client=mock_client,
         )
         result = service.check_connectivity()
         assert result.ok is True
         assert result.model_found is True
+
+
+class TestNavigation:
+    """Tests for sidebar order, route normalization, and honest status metadata."""
+
+    def test_nav_items_exact_order(self) -> None:
+        assert [item.label for item in NAV_ITEMS] == [
+            "New Chat",
+            "Plugins",
+            "Creators",
+            "Connectors",
+            "Skills",
+        ]
+
+    def test_normalize_page(self) -> None:
+        assert normalize_page(None) == DEFAULT_PAGE
+        assert normalize_page("") == DEFAULT_PAGE
+        assert normalize_page("invalid-route") == DEFAULT_PAGE
+        assert normalize_page("  PLUGINS ") == "plugins"
+        assert normalize_page("creators") == "creators"
+        assert normalize_page("connectors") == "connectors"
+        assert normalize_page("skills") == "skills"
+        assert normalize_page("chat") == "chat"
+
+    def test_unimplemented_sections_are_marked_honestly(self) -> None:
+        status_by_id = {item.id: item.status for item in NAV_ITEMS}
+        assert status_by_id["chat"] == "implemented"
+        assert status_by_id["plugins"] == "not_implemented"
+        assert status_by_id["creators"] == "not_implemented"
+        assert status_by_id["connectors"] == "partial"
+        assert status_by_id["skills"] == "partial"

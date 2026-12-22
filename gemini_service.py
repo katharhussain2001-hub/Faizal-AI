@@ -130,7 +130,7 @@ def classify_gemini_error(exc: Exception, api_key: str = "") -> GeminiServiceErr
             user_message="Google Gemini is temporarily busy or experiencing high demand.",
             recovery_hint=(
                 "Please wait a moment and retry, or switch to another model "
-                "in the sidebar selector."
+                "under Connectors."
             ),
             status_code=status_code,
         )
@@ -151,15 +151,30 @@ def classify_gemini_error(exc: Exception, api_key: str = "") -> GeminiServiceErr
             status_code=status_code,
         )
 
-    # Network, DNS, connection, and timeout failures.
+    # Timeout errors (surface clearly so slow/hung models never look like generic outages).
     if (
-        isinstance(exc, (ConnectionError, TimeoutError, socket.gaierror, OSError))
+        isinstance(exc, TimeoutError)
+        or "timed out" in lower
+        or "timeout" in lower
+        or "deadline exceeded" in lower
+    ):
+        return GeminiServiceError(
+            error_type="timeout_error",
+            user_message="The Gemini API took too long to respond.",
+            recovery_hint=(
+                "Please try again or switch to a faster model like "
+                "gemini-3.5-flash-lite under Connectors."
+            ),
+            status_code=status_code,
+        )
+
+    # Network, DNS, connection, and SSL failures.
+    if (
+        isinstance(exc, (ConnectionError, socket.gaierror, OSError))
         or any(
             token in lower
             for token in (
                 "connection",
-                "timed out",
-                "timeout",
                 "network",
                 "dns",
                 "getaddrinfo",
@@ -237,7 +252,10 @@ class GeminiService:
                     "(GEMINI_API_KEY=...) and restart the app."
                 ),
             )
-        self._client = genai.Client(api_key=self.settings.api_key)
+        self._client = genai.Client(
+            api_key=self.settings.api_key,
+            http_options=types.HttpOptions(timeout=self.settings.request_timeout_ms),
+        )
         return self._client
 
     def _build_config(self) -> types.GenerateContentConfig:

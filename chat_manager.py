@@ -104,6 +104,30 @@ class ChatManager:
         """Return previously started non-empty conversations (newest first)."""
         return list(self._archived)
 
+    def get_sidebar_conversations(self) -> list[dict[str, Any]]:
+        """Return all non-empty conversations (active first, then archived) for navigation."""
+        items: list[dict[str, Any]] = []
+        if self._active.messages:
+            items.append(
+                {
+                    "conversation_id": self._active.conversation_id,
+                    "title": self._active.title,
+                    "is_active": True,
+                    "message_count": len(self._active.messages),
+                }
+            )
+        for conv in self._archived:
+            if conv.messages:
+                items.append(
+                    {
+                        "conversation_id": conv.conversation_id,
+                        "title": conv.title,
+                        "is_active": False,
+                        "message_count": len(conv.messages),
+                    }
+                )
+        return items
+
     def has_messages(self) -> bool:
         """Return True if the active conversation contains any messages."""
         return bool(self._active.messages)
